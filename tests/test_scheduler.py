@@ -1,5 +1,7 @@
+import asyncio
+
 import pytest
-from src.orchestrator.scheduler import TaskScheduler
+from src.orchestrator.scheduler import PriorityQueue, TaskScheduler
 
 
 class TestTaskScheduler:
@@ -12,7 +14,6 @@ class TestTaskScheduler:
 
     def test_dequeue_task(self):
         self.scheduler.enqueue({"type": "test", "payload": {"data": 1}})
-        import asyncio
         task = asyncio.run(self.scheduler.dequeue())
         assert task is not None
         assert task["type"] == "test"
@@ -20,21 +21,60 @@ class TestTaskScheduler:
     def test_enqueue_multiple_priorities(self):
         self.scheduler.enqueue({"type": "low"}, priority=1)
         self.scheduler.enqueue({"type": "high"}, priority=10)
-        import asyncio
         task = asyncio.run(self.scheduler.dequeue())
         assert task["type"] == "high"
 
     def test_complete_task(self):
         self.scheduler.enqueue({"type": "test"})
-        import asyncio
         task = asyncio.run(self.scheduler.dequeue())
         assert self.scheduler.complete(task["id"])
 
     def test_fail_task_with_retry(self):
         self.scheduler.enqueue({"type": "test"})
-        import asyncio
         task = asyncio.run(self.scheduler.dequeue())
         assert self.scheduler.fail(task["id"])
+
+    def test_retry_preserves_task_id_and_retry_count(self):
+        original_id = self.scheduler.enqueue({"type": "test"})
+        task = asyncio.run(self.scheduler.dequeue())
+
+        assert self.scheduler.fail(task["id"])
+
+        retried = asyncio.run(self.scheduler.dequeue())
+        assert retried["id"] == original_id
+        assert retried["retries"] == 1
+
+    def test_failure_becomes_terminal_after_max_retries(self):
+        self.scheduler._max_retries = 2
+        original_id = self.scheduler.enqueue({"type": "test"})
+
+        first_attempt = asyncio.run(self.scheduler.dequeue())
+        assert self.scheduler.fail(first_attempt["id"])
+
+        second_attempt = asyncio.run(self.scheduler.dequeue())
+        assert second_attempt["id"] == original_id
+        assert not self.scheduler.fail(second_attempt["id"])
+
+        assert self.scheduler._terminal[original_id]["status"] == "failed"
+        assert not self.scheduler.fail(original_id)
+        assert asyncio.run(self.scheduler.dequeue()) is None
+
+    def test_complete_is_terminal_and_idempotent(self):
+        task_id = self.scheduler.enqueue({"type": "test"})
+        task = asyncio.run(self.scheduler.dequeue())
+
+        assert self.scheduler.complete(task["id"])
+        assert self.scheduler.complete(task_id)
+        assert not self.scheduler.fail(task_id)
+
+    def test_terminal_task_is_not_dequeued_from_stale_retry(self):
+        task_id = self.scheduler.enqueue({"type": "test"})
+        task = asyncio.run(self.scheduler.dequeue())
+        assert self.scheduler.complete(task_id)
+
+        self.scheduler._queues.setdefault("default", PriorityQueue()).push(task)
+
+        assert asyncio.run(self.scheduler.dequeue()) is None
 
 # 2019-01-09T19:07:03 update
 

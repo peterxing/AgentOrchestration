@@ -33,52 +33,86 @@ class PriorityQueue:
 class TaskScheduler:
     def __init__(self):
         self._queues: Dict[str, PriorityQueue] = {}
-        self._scheduled: Dict[str, float] = {}
+        self._scheduled: Dict[str, Dict] = {}
         self._in_flight: Dict[str, Dict] = {}
+        self._terminal: Dict[str, Dict] = {}
         self._max_retries = 3
+
+    def _push_task(self, task: Dict, queue: str = "default", priority: int = 0) -> None:
+        if queue not in self._queues:
+            self._queues[queue] = PriorityQueue()
+        self._queues[queue].push(task, priority)
 
     def enqueue(self, task: Dict, queue: str = "default", priority: int = 0) -> str:
         task_id = str(uuid4())
         task["id"] = task_id
         task["enqueued_at"] = time.time()
+        task["priority"] = priority
         task["retries"] = 0
 
-        if queue not in self._queues:
-            self._queues[queue] = PriorityQueue()
-        self._queues[queue].push(task, priority)
+        self._push_task(task, queue, priority)
         return task_id
 
     def schedule(self, task: Dict, delay: float, queue: str = "default", priority: int = 0) -> str:
         task_id = str(uuid4())
         task["id"] = task_id
-        self._scheduled[task_id] = time.time() + delay
+        task["enqueued_at"] = time.time()
+        task["priority"] = priority
+        task["retries"] = 0
+        self._scheduled[task_id] = {
+            "run_at": time.time() + delay,
+            "task": task,
+            "queue": queue,
+            "priority": priority,
+        }
         return task_id
 
     async def dequeue(self, queue: str = "default", timeout: float = 1.0) -> Optional[Dict]:
         now = time.time()
-        expired = [tid for tid, t in self._scheduled.items() if t <= now]
+        expired = [tid for tid, entry in self._scheduled.items() if entry["run_at"] <= now]
         for tid in expired:
-            task = self._scheduled.pop(tid)
-            if task:
-                self.enqueue(task, queue)
+            entry = self._scheduled.pop(tid)
+            task = entry["task"]
+            if task["id"] not in self._terminal:
+                self._push_task(task, entry["queue"], entry["priority"])
 
-        if queue in self._queues and len(self._queues[queue]) > 0:
+        while queue in self._queues and len(self._queues[queue]) > 0:
             task = self._queues[queue].pop()
-            if task:
+            if task and task["id"] not in self._terminal:
+                task["started_at"] = time.time()
                 self._in_flight[task["id"]] = task
                 return task
         return None
 
     def complete(self, task_id: str) -> bool:
-        return self._in_flight.pop(task_id, None) is not None
+        if self._terminal.get(task_id, {}).get("status") == "completed":
+            return True
+        if task_id in self._terminal:
+            return False
+
+        task = self._in_flight.pop(task_id, None)
+        if task is None:
+            return False
+
+        task["status"] = "completed"
+        task["completed_at"] = time.time()
+        self._terminal[task_id] = task
+        return True
 
     def fail(self, task_id: str, queue: str = "default") -> bool:
+        if task_id in self._terminal:
+            return False
+
         task = self._in_flight.pop(task_id, None)
         if task:
             task["retries"] += 1
             if task["retries"] < self._max_retries:
-                self.enqueue(task, queue, priority=task.get("priority", 0))
+                task["status"] = "retrying"
+                self._push_task(task, queue, priority=task.get("priority", 0))
                 return True
+            task["status"] = "failed"
+            task["failed_at"] = time.time()
+            self._terminal[task_id] = task
         return False
 
 # 2019-04-25T08:37:12 update
