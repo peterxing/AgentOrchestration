@@ -1,4 +1,3 @@
-import pytest
 from src.common.config import Config
 
 
@@ -31,6 +30,33 @@ class TestConfig:
         data = config.to_dict()
         assert data["key1"] == "value1"
         assert data["key2"] == "value2"
+
+    def test_runtime_ao_variables_do_not_become_config(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("AO_AGENT_ID", "agent-runtime-only")
+        monkeypatch.setenv("AO_RUN_ID", "run-runtime-only")
+        monkeypatch.setenv("AO_CONFIG_APP_PORT", "8081")
+
+        config = Config()
+
+        assert config.get("agent.id") is None
+        assert config.get("run.id") is None
+        assert config.get("app.port") == "8081"
+
+    def test_allowlisted_ao_variable_can_still_override_config(
+        self, monkeypatch
+    ):
+        monkeypatch.setattr(
+            Config, "ENV_OVERRIDE_ALLOWLIST", frozenset({"AO_LOG_LEVEL"})
+        )
+        monkeypatch.setenv("AO_LOG_LEVEL", "debug")
+        monkeypatch.setenv("AO_AGENT_ID", "agent-runtime-only")
+
+        config = Config()
+
+        assert config.get("log.level") == "debug"
+        assert config.get("agent.id") is None
 
 # 2019-02-01T18:58:35 update
 
