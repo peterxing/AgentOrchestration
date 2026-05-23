@@ -17,6 +17,18 @@ class TestMetricsCollector:
         snapshot = self.metrics.snapshot()
         assert snapshot["gauges"]["memory.usage"] == 85.5
 
+    @pytest.mark.parametrize(
+        "value", [float("nan"), float("inf"), float("-inf")]
+    )
+    def test_gauge_rejects_non_finite_values(self, value):
+        self.metrics.gauge("memory.usage", 85.5)
+
+        with pytest.raises(ValueError, match="must be finite"):
+            self.metrics.gauge("memory.usage", value)
+
+        snapshot = self.metrics.snapshot()
+        assert snapshot["gauges"]["memory.usage"] == 85.5
+
     def test_observe(self):
         self.metrics.observe("response.time", 0.5)
         self.metrics.observe("response.time", 1.5)
