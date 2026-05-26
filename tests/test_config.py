@@ -1,4 +1,3 @@
-import pytest
 from src.common.config import Config
 
 
@@ -9,6 +8,28 @@ class TestConfig:
         config = Config(str(config_file))
         assert config.get("app.name") == "test"
         assert config.get("app.port") == 8080
+
+    def test_load_yaml_config(self, tmp_path):
+        config_file = tmp_path / "config.yaml"
+        config_file.write_text(
+            """
+app:
+  name: yaml-test
+  port: 9000
+features:
+  retries: 3
+""".lstrip()
+        )
+        config = Config(str(config_file))
+        assert config.get("app.name") == "yaml-test"
+        assert config.get("app.port") == 9000
+        assert config.get("features.retries") == 3
+
+    def test_load_empty_yaml_config(self, tmp_path):
+        config_file = tmp_path / "config.yml"
+        config_file.write_text("")
+        config = Config(str(config_file))
+        assert config.to_dict() == {}
 
     def test_default_value(self):
         config = Config()

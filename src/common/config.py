@@ -1,8 +1,11 @@
 """Configuration management module."""
 
-import os
 import json
+import os
+from pathlib import Path
 from typing import Any, Dict, Optional
+
+import yaml
 
 
 class Config:
@@ -13,8 +16,12 @@ class Config:
         self._load_env_overrides()
 
     def load(self, path: str) -> None:
-        with open(path) as f:
-            self._data = json.load(f)
+        config_path = Path(path)
+        with config_path.open() as f:
+            if config_path.suffix.lower() in {".yaml", ".yml"}:
+                self._data = yaml.safe_load(f) or {}
+            else:
+                self._data = json.load(f)
 
     def _load_env_overrides(self) -> None:
         prefix = "AO_"
